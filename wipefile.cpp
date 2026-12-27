@@ -246,7 +246,7 @@ static int wipeFilename(const string& filename, int begByteLen, int endByteLen, 
         vector<char> buffer(bufferSize, 0);
 
         streamsize remaining = dryRun ? 0 : fileSize;
-        while (remaining > 0) {
+        while (remaining > 0 && file) {
             streamsize chunkSize = std::min(remaining, static_cast<streamsize>(bufferSize));
             file.write(buffer.data(), chunkSize);
             remaining -= chunkSize;
@@ -264,6 +264,12 @@ static int wipeFilename(const string& filename, int begByteLen, int endByteLen, 
         }
         cout << tag << "No changes made." << endl;
         return 0;
+    }
+
+    // If any write (or the final flush) failed, report it and do not delete the file
+    if (!file) {
+        cerr << "Error: Failed to write zeroes to " << filename << ". The file was not renamed or deleted." << endl;
+        return 1;
     }
 
     cout << "File filled with zeroes successfully." << endl;
