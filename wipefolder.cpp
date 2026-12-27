@@ -63,6 +63,12 @@
 using namespace std;
 namespace fs = std::filesystem;
 
+#ifdef _WIN32
+using ArgChar = wchar_t;
+#else
+using ArgChar = char;
+#endif
+
 // Structure to hold multiple middle wipe commands
 struct MidWipe {
     long long startPos; // 0-based offset, or -2 to center the wipe in the file
@@ -192,7 +198,7 @@ static string generateRandomFilename(size_t length) {
 }
 
 static bool reportError(const string& action, const fs::path& path, const string& reason, Totals& totals) {
-    cerr << "Error: Unable to " << action << " " << path.string();
+    cerr << "Error: Unable to " << action << " " << path.u8string();
     if (!reason.empty()) {
         cerr << ": " << reason;
     }
@@ -213,7 +219,7 @@ static vector<fs::path> listFolder(const fs::path& folder, error_code& ec) {
 
     // On non-Mac drives (e.g. exFAT), macOS keeps extra data for "name" in "._name"
     // and deletes it along with "name". Go through those first so they get zeroed.
-    auto isCompanion = [](const fs::path& p) { return p.filename().string().rfind("._", 0) == 0; };
+    auto isCompanion = [](const fs::path& p) { return p.filename().native().rfind(fs::path("._").native(), 0) == 0; };
     sort(entries.begin(), entries.end(), [&](const fs::path& a, const fs::path& b) {
         bool ca = isCompanion(a), cb = isCompanion(b);
         return ca != cb ? ca : a < b;
@@ -267,7 +273,7 @@ static bool scrambleAndRemove(const fs::path& path, Totals& totals) {
         return reportError("rename", path, ec.message(), totals);
     }
     if (!fs::remove(newPath, ec)) {
-        return reportError("delete", path, ec.message() + " (it is now named " + newPath.filename().string() + ")", totals);
+        return reportError("delete", path, ec.message() + " (it is now named " + newPath.filename().u8string() + ")", totals);
     }
     return true;
 }
@@ -289,7 +295,7 @@ static bool wipeOneFile(const fs::path& path, const WipeOptions& opt, Totals& to
     cout << (opt.dryRun ? "[dry run] " : "")
          << (opt.begByteLen == -1 ? "Zeroing " : "Partly zeroing ")
          << (opt.removeFiles ? "and deleting: " : "and keeping: ")
-         << path.string() << " (" << fileSize << " bytes)" << endl;
+         << path.u8string() << " (" << fileSize << " bytes)" << endl;
 
     if (!opt.dryRun) {
         if (opt.begByteLen == -1) {
@@ -349,7 +355,7 @@ static bool wipeFolder(const fs::path& folder, const WipeOptions& opt, Totals& t
         } else {
             // Symbolic link or special file (pipe, socket): there are no contents to zero
             cout << tag << (opt.removeFiles ? "Deleting link or special file: " : "Skipping link or special file: ")
-                 << entry.string() << endl;
+                 << entry.u8string() << endl;
             if (opt.removeFiles && !opt.dryRun && !scrambleAndRemove(entry, totals)) {
                 ok = false;
             } else {
@@ -360,10 +366,10 @@ static bool wipeFolder(const fs::path& folder, const WipeOptions& opt, Totals& t
 
     if (opt.removeFiles) {
         if (!ok) {
-            cerr << tag << "Keeping folder because of errors: " << folder.string() << endl;
+            cerr << tag << "Keeping folder because of errors: " << folder.u8string() << endl;
             return false;
         }
-        cout << tag << "Deleting folder: " << folder.string() << endl;
+        cout << tag << "Deleting folder: " << folder.u8string() << endl;
         if (!opt.dryRun && !scrambleAndRemove(folder, totals)) {
             return false;
         }
@@ -391,9 +397,10 @@ static bool isSameOrInside(fs::path inner, const fs::path& outer) {
 }
 
 // Check a folder parameter. On success, 'resolved' is its full path.
-static bool checkFolder(const string& name, fs::path& resolved) {
+static bool checkFolder(const fs::path& input, fs::path& resolved) {
+    const string name = input.u8string();
     // Drop trailing slashes, which would make a link look like the folder it points to
-    fs::path path(name);
+    fs::path path(input);
     while (!path.has_filename() && path.has_relative_path()) {
         path = path.parent_path();
     }
@@ -420,18 +427,23 @@ static bool checkFolder(const string& name, fs::path& resolved) {
     }
 
     if (resolved == resolved.root_path()) {
-        cerr << "Error: Refusing to wipe the root folder: " << resolved.string() << endl;
+        cerr << "Error: Refusing to wipe the root folder: " << resolved.u8string() << endl;
         return false;
     }
     fs::path current = fs::current_path(ec);
     if (ec || isSameOrInside(current, resolved)) {
-        cerr << "Error: Refusing to wipe the current folder or a folder that contains it: " << resolved.string() << endl;
+        cerr << "Error: Refusing to wipe the current folder or a folder that contains it: " << resolved.u8string() << endl;
         return false;
     }
+#ifdef _WIN32
+    for (const wchar_t* var : {L"HOME", L"USERPROFILE"}) {
+        const wchar_t* home = _wgetenv(var);
+#else
     for (const char* var : {"HOME", "USERPROFILE"}) {
         const char* home = getenv(var);
+#endif
         if (home && *home && isSameOrInside(home, resolved)) {
-            cerr << "Error: Refusing to wipe your home folder or a folder that contains it: " << resolved.string() << endl;
+            cerr << "Error: Refusing to wipe your home folder or a folder that contains it: " << resolved.u8string() << endl;
             return false;
         }
     }
@@ -507,9 +519,9 @@ static void parseWipeOptions(string text, WipeOptions& opt) {
     }
 }
 
-static int run(int argc, char* argv[]) {
+static int run(int argc, ArgChar* argv[]) {
     WipeOptions opt;
-    vector<string> names;
+    vector<fs::path> names;
     bool forceKeep = false; // Overrides removeFiles if -k is passed
     bool skipConfirm = false;
 
@@ -520,7 +532,7 @@ static int run(int argc, char* argv[]) {
 
     // Parse command line arguments
     for (int i = 1; i < argc; ++i) {
-        string arg = argv[i];
+        string arg = fs::path(argv[i]).u8string();
 
         if (arg == "--help" || arg == "-h" || arg == "/?") {
             showHelp();
@@ -541,7 +553,7 @@ static int run(int argc, char* argv[]) {
                 return 1;
             }
             try {
-                parseWipeOptions(argv[++i], opt);
+                parseWipeOptions(fs::path(argv[++i]).u8string(), opt);
             } catch (const exception& e) {
                 cerr << "Error in -w options: " << e.what() << endl;
                 return 1;
@@ -552,7 +564,7 @@ static int run(int argc, char* argv[]) {
             return 1;
         }
         else {
-            names.push_back(arg);
+            names.emplace_back(argv[i]);
         }
     }
 
@@ -580,7 +592,7 @@ static int run(int argc, char* argv[]) {
         for (const auto& folder : folders) {
             Totals found;
             countFolder(folder, found);
-            cout << "  " << folder.string() << "\n    " << found.files << " files, "
+            cout << "  " << folder.u8string() << "\n    " << found.files << " files, "
                  << found.folders - 1 << " subfolders, " << found.bytes << " bytes" << endl;
         }
         cout << "This cannot be undone. Type yes to continue: " << flush;
@@ -612,7 +624,11 @@ static int run(int argc, char* argv[]) {
     return totals.errors == 0 ? 0 : 1;
 }
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t* argv[]) {
+#else
 int main(int argc, char* argv[]) {
+#endif
     try {
         return run(argc, argv);
     } catch (const exception& e) {

@@ -57,6 +57,12 @@
 using namespace std;
 namespace fs = std::filesystem;
 
+#ifdef _WIN32
+using ArgChar = wchar_t;
+#else
+using ArgChar = char;
+#endif
+
 // Structure to hold multiple middle wipe commands
 struct MidWipe {
     long long startPos;
@@ -155,14 +161,14 @@ static string generateRandomFilename(size_t length) {
 }
 
 // Overwrite a file with zero bytes, optionally rename it, and optionally delete it.
-static int wipeFilename(const string& filename, int begByteLen, int endByteLen, const vector<MidWipe>& midWipes, bool removeFile, bool dryRun) {
+static int wipeFilename(const fs::path& filename, int begByteLen, int endByteLen, const vector<MidWipe>& midWipes, bool removeFile, bool dryRun) {
     // Prefix for progress messages so dry run output is unmistakable
     const string tag = dryRun ? "[dry run] " : "";
 
     // Open for in-place binary read/write (does not truncate the file)
     fstream file(filename, ios::in | ios::out | ios::binary);
     if (!file) {
-        cerr << "Error: Unable to open " << filename << endl;
+        cerr << "Error: Unable to open " << filename.u8string() << endl;
         return 1;
     }
 
@@ -268,7 +274,7 @@ static int wipeFilename(const string& filename, int begByteLen, int endByteLen, 
 
     // If any write (or the final flush) failed, report it and do not delete the file
     if (!file) {
-        cerr << "Error: Failed to write zeroes to " << filename << ". The file was not renamed or deleted." << endl;
+        cerr << "Error: Failed to write zeroes to " << filename.u8string() << ". The file was not renamed or deleted." << endl;
         return 1;
     }
 
@@ -303,9 +309,13 @@ static int wipeFilename(const string& filename, int begByteLen, int endByteLen, 
     return 0;
 }
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t* argv[]) {
+#else
 int main(int argc, char* argv[]) {
+#endif
     string optPart = "";
-    vector<string> filenames;
+    vector<fs::path> filenames;
     
     // Default behaviors
     bool removeFile = true;
@@ -322,7 +332,7 @@ int main(int argc, char* argv[]) {
 
     // Parse command line arguments
     for (int i = 1; i < argc; ++i) {
-        string arg = argv[i];
+        string arg = fs::path(argv[i]).u8string();
         
         if (arg == "--help" || arg == "-h" || arg == "/?") {
             showHelp();
@@ -336,14 +346,14 @@ int main(int argc, char* argv[]) {
         }
         else if (arg == "-w") {
             if (i + 1 < argc) {
-                optPart = argv[++i]; // Consume the next argument as the options string
+                optPart = fs::path(argv[++i]).u8string(); // Consume the next argument as the options string
             } else {
                 cerr << "Error: -w flag requires an options string (e.g., -w B1024,K)" << endl;
                 return 1;
             }
         } 
         else {
-            filenames.push_back(arg); // Anything else is treated as a filename
+            filenames.emplace_back(argv[i]); // Anything else is treated as a filename
         }
     }
 
@@ -458,7 +468,7 @@ int main(int argc, char* argv[]) {
     int overallExitCode = 0;
     for (size_t i = 0; i < filenames.size(); ++i) {
         if (filenames.size() > 1) {
-            cout << "\nProcessing: " << filenames[i] << endl;
+            cout << "\nProcessing: " << filenames[i].u8string() << endl;
         }
         int status = wipeFilename(filenames[i], begByteLen, endByteLen, midWipes, removeFile, dryRun);
         if (status != 0) {
